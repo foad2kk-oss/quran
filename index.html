@@ -1,0 +1,1375 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>مولّد فيديو القرآن الكريم</title>
+
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Amiri+Quran&family=Amiri:wght@400;700&family=Cairo:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+
+  <!-- Font Awesome -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" />
+
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            gold:    { DEFAULT: '#c8a96e', light: '#e8c988', dark: '#a07840' },
+            islam:   { DEFAULT: '#0a2e1a', mid: '#0f4025', light: '#1a6040', bg: '#061810' },
+          },
+          fontFamily: {
+            quran: ['"Amiri Quran"', 'Amiri', 'serif'],
+            ui:    ['Cairo', 'Tajawal', 'sans-serif'],
+          },
+        }
+      }
+    };
+  </script>
+
+  <!-- React & Babel -->
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body, #root { height: 100%; }
+    body {
+      font-family: 'Cairo', Tahoma, sans-serif;
+      background: #061810;
+      color: #e8dcc8;
+      direction: rtl;
+      text-align: right;
+      overflow-x: hidden;
+    }
+
+    /* Scrollbar */
+    ::-webkit-scrollbar { width: 6px; }
+    ::-webkit-scrollbar-track { background: #0a2e1a; }
+    ::-webkit-scrollbar-thumb { background: #c8a96e; border-radius: 3px; }
+
+    /* Canvas wrapper */
+    .canvas-wrapper {
+      position: relative;
+      background: #000;
+      border-radius: 14px;
+      overflow: hidden;
+      border: 2px solid #c8a96e55;
+      box-shadow: 0 0 60px #c8a96e28, 0 8px 32px #00000060;
+    }
+    .canvas-wrapper canvas {
+      display: block;
+      width: 100%;
+      height: auto;
+      max-height: calc(100vh - 180px);
+      object-fit: contain;
+    }
+
+    /* Select styling */
+    select {
+      -webkit-appearance: none;
+      appearance: none;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath fill='%23c8a96e' d='M6 8L0 0h12z'/%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-position: left 12px center;
+    }
+
+    /* Spinner */
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .spin { animation: spin 1s linear infinite; }
+
+    /* Progress bar shimmer */
+    @keyframes shimmer {
+      0%   { background-position: -200% center; }
+      100% { background-position:  200% center; }
+    }
+    .progress-shimmer {
+      background: linear-gradient(90deg, #a07840, #e8c988, #c8a96e, #e8c988, #a07840);
+      background-size: 200% auto;
+      animation: shimmer 1.8s linear infinite;
+    }
+
+    /* Toast */
+    @keyframes slideIn {
+      from { transform: translateX(120%); opacity: 0; }
+      to   { transform: translateX(0);    opacity: 1; }
+    }
+    @keyframes fadeOut {
+      from { opacity: 1; }
+      to   { opacity: 0; }
+    }
+    .toast-enter { animation: slideIn .35s ease forwards; }
+    .toast-exit  { animation: fadeOut .35s ease forwards; }
+
+    /* Video card hover */
+    .vid-card:hover .vid-overlay { opacity: 1; }
+    .vid-overlay { transition: opacity .25s; }
+
+    /* Pulse glow for Generate button */
+    @keyframes pulseGold {
+      0%, 100% { box-shadow: 0 0 0 0 #c8a96e55; }
+      50%       { box-shadow: 0 0 0 12px #c8a96e00; }
+    }
+    .btn-generate { animation: pulseGold 2.5s ease-in-out infinite; }
+    .btn-generate:disabled { animation: none; }
+
+    /* Islamic pattern border top */
+    .pattern-top {
+      background: repeating-linear-gradient(
+        90deg,
+        #c8a96e 0px, #c8a96e 4px,
+        transparent 4px, transparent 12px,
+        #a07840 12px, #a07840 16px,
+        transparent 16px, transparent 24px
+      );
+      height: 4px;
+    }
+
+    /* Range input */
+    input[type=range] { accent-color: #c8a96e; }
+  </style>
+</head>
+<body>
+
+<div id="root"></div>
+
+<script type="text/babel">
+/* ═══════════════════════════════════════════════════════
+   CONFIG
+═══════════════════════════════════════════════════════ */
+const PEXELS_KEY   = 'YOUR_PEXELS_API_KEY';   // ← ضع مفتاحك هنا
+const QURAN_BASE   = 'https://api.alquran.cloud/v1';
+const PEXELS_BASE  = 'https://api.pexels.com/videos';
+
+/* ═══════════════════════════════════════════════════════
+   HOOKS & HELPERS
+═══════════════════════════════════════════════════════ */
+const { useState, useEffect, useRef, useCallback, useMemo } = React;
+
+function useLocalStorage(key, init) {
+  const [val, setVal] = useState(() => {
+    try { const s = localStorage.getItem(key); return s ? JSON.parse(s) : init; }
+    catch { return init; }
+  });
+  const save = useCallback(v => {
+    setVal(v);
+    try { localStorage.setItem(key, JSON.stringify(v)); } catch {}
+  }, [key]);
+  return [val, save];
+}
+
+/* Wrap long Arabic text for canvas */
+function wrapText(ctx, text, maxWidth) {
+  const words = text.split(' ');
+  const lines = [];
+  let line = '';
+  for (const w of words) {
+    const test = line ? line + ' ' + w : w;
+    if (ctx.measureText(test).width > maxWidth && line) {
+      lines.push(line);
+      line = w;
+    } else {
+      line = test;
+    }
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
+/* Format seconds → MM:SS */
+function fmtTime(s) {
+  const m = Math.floor(s / 60).toString().padStart(2, '0');
+  const ss = (s % 60).toString().padStart(2, '0');
+  return `${m}:${ss}`;
+}
+
+/* ═══════════════════════════════════════════════════════
+   MICRO COMPONENTS
+═══════════════════════════════════════════════════════ */
+function Spinner({ size = 20, color = '#c8a96e' }) {
+  return (
+    <svg className="spin" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2.5">
+      <circle cx="12" cy="12" r="10" strokeOpacity=".25" />
+      <path d="M12 2a10 10 0 0 1 10 10" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function FieldLabel({ children }) {
+  return <label className="block text-xs font-semibold text-gold/70 mb-1.5 tracking-wide uppercase">{children}</label>;
+}
+
+function SelectInput({ value, onChange, disabled, children, placeholder }) {
+  return (
+    <select
+      value={value}
+      onChange={e => onChange(e.target.value)}
+      disabled={disabled}
+      className="w-full bg-islam-mid border border-gold/20 text-sm text-amber-100 rounded-lg px-3 py-2.5 pr-3 pl-8 focus:outline-none focus:border-gold/60 focus:ring-1 focus:ring-gold/30 transition disabled:opacity-50 disabled:cursor-wait"
+    >
+      {placeholder && <option value="">{placeholder}</option>}
+      {children}
+    </select>
+  );
+}
+
+function Toast({ toasts }) {
+  return (
+    <div className="fixed bottom-6 left-6 z-50 flex flex-col gap-2">
+      {toasts.map(t => (
+        <div key={t.id}
+          className={`toast-enter flex items-center gap-3 px-4 py-3 rounded-xl shadow-2xl border text-sm font-semibold
+            ${t.type === 'error'   ? 'bg-red-900/90 border-red-500/40 text-red-200' :
+              t.type === 'success' ? 'bg-emerald-900/90 border-emerald-500/40 text-emerald-200' :
+                                     'bg-islam-mid border-gold/30 text-amber-100'}`}
+        >
+          <i className={`fa-solid ${
+            t.type === 'error'   ? 'fa-circle-xmark text-red-400' :
+            t.type === 'success' ? 'fa-circle-check text-emerald-400' :
+                                   'fa-circle-info text-gold'}`} />
+          {t.msg}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function ProgressBar({ pct, label }) {
+  return (
+    <div className="mt-4">
+      <div className="flex justify-between text-xs text-gold/70 mb-1.5">
+        <span>{label}</span>
+        <span>{Math.round(pct)}%</span>
+      </div>
+      <div className="w-full bg-islam-mid rounded-full h-3 overflow-hidden border border-gold/20">
+        <div
+          className="h-full rounded-full progress-shimmer transition-all duration-300"
+          style={{ width: `${pct}%` }}
+        />
+      </div>
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════
+   VIDEO CARD
+═══════════════════════════════════════════════════════ */
+function VideoCard({ vid, onDelete }) {
+  const [playing, setPlaying] = useState(false);
+  const vRef = useRef(null);
+
+  function togglePlay() {
+    if (playing) { vRef.current.pause(); setPlaying(false); }
+    else         { vRef.current.play();  setPlaying(true);  }
+  }
+
+  function download() {
+    const a = document.createElement('a');
+    a.href     = vid.url;
+    a.download = vid.name;
+    a.click();
+  }
+
+  return (
+    <div className="vid-card relative rounded-2xl overflow-hidden border border-gold/20 bg-islam-mid group cursor-pointer">
+      <video ref={vRef} src={vid.url} className="w-full aspect-video object-cover" loop muted={false} playsInline
+        onClick={togglePlay} onEnded={() => setPlaying(false)} />
+
+      {/* overlay */}
+      <div className="vid-overlay absolute inset-0 bg-black/50 opacity-0 flex items-center justify-center gap-4">
+        <button onClick={togglePlay}
+          className="w-12 h-12 rounded-full bg-gold/90 text-islam flex items-center justify-center hover:bg-gold transition">
+          <i className={`fa-solid ${playing ? 'fa-pause' : 'fa-play'} text-lg`} />
+        </button>
+      </div>
+
+      {/* info bar */}
+      <div className="p-3 flex items-center justify-between">
+        <div>
+          <p className="text-xs font-semibold text-amber-100 truncate max-w-[140px]">{vid.name}</p>
+          <p className="text-[10px] text-gold/60 mt-0.5">{vid.surahName} • {vid.date}</p>
+        </div>
+        <div className="flex gap-2">
+          <button onClick={download}
+            className="w-8 h-8 rounded-lg bg-gold/20 hover:bg-gold/40 flex items-center justify-center text-gold transition">
+            <i className="fa-solid fa-download text-xs" />
+          </button>
+          <button onClick={() => onDelete(vid.id)}
+            className="w-8 h-8 rounded-lg bg-red-900/30 hover:bg-red-900/60 flex items-center justify-center text-red-400 transition">
+            <i className="fa-solid fa-trash-can text-xs" />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════
+   CANVAS PREVIEW COMPONENT
+═══════════════════════════════════════════════════════ */
+function CanvasPreview({ ratio, ayahText, surahName, ayahNum, playing }) {
+  const canvasRef = useRef(null);
+  const frameRef  = useRef(null);
+  const timeRef   = useRef(0);
+
+  const [W, H] = ratio === '9:16' ? [540, 960] : ratio === '1:1' ? [720, 720] : [1280, 720];
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    canvas.width  = W;
+    canvas.height = H;
+    const ctx = canvas.getContext('2d');
+
+    function drawFrame(ts) {
+      timeRef.current = ts / 1000;
+      ctx.clearRect(0, 0, W, H);
+
+      /* === Background gradient (animated) === */
+      const t = timeRef.current;
+      const grad = ctx.createLinearGradient(0, 0, W, H);
+      const shift = (Math.sin(t * 0.3) + 1) / 2;
+      grad.addColorStop(0,         `hsl(${140 + shift * 20}, 60%, ${8 + shift * 4}%)`);
+      grad.addColorStop(0.5 + shift * 0.2, `hsl(${160 + shift * 15}, 55%, ${12 + shift * 5}%)`);
+      grad.addColorStop(1,         `hsl(${130 + shift * 25}, 65%, ${6 + shift * 3}%)`);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, W, H);
+
+      /* === Geometric star pattern === */
+      ctx.save();
+      ctx.globalAlpha = 0.07 + Math.sin(t * 0.5) * 0.03;
+      const step = W * 0.18;
+      ctx.strokeStyle = '#c8a96e';
+      ctx.lineWidth = 1;
+      for (let x = 0; x < W + step; x += step) {
+        for (let y = 0; y < H + step; y += step) {
+          drawStar(ctx, x, y, 6, step * 0.45, step * 0.2);
+        }
+      }
+      ctx.restore();
+
+      /* === Gold border frame === */
+      const bw = W * 0.025, bh = H * 0.025;
+      ctx.save();
+      ctx.strokeStyle = '#c8a96e';
+      ctx.lineWidth = 3;
+      ctx.globalAlpha = 0.6;
+      ctx.strokeRect(bw, bh, W - bw * 2, H - bh * 2);
+      ctx.lineWidth = 1;
+      ctx.globalAlpha = 0.3;
+      ctx.strokeRect(bw + 8, bh + 8, W - bw * 2 - 16, H - bh * 2 - 16);
+      ctx.restore();
+
+      /* === Surah name header === */
+      ctx.save();
+      ctx.direction  = 'rtl';
+      ctx.textAlign  = 'center';
+      ctx.font       = `bold ${W * 0.038}px Cairo, sans-serif`;
+      ctx.fillStyle  = '#c8a96e';
+      ctx.globalAlpha = 0.92;
+      ctx.shadowColor = '#000';
+      ctx.shadowBlur  = 8;
+      ctx.fillText(`سورة ${surahName || '─'}  •  الآية ${ayahNum || '─'}`, W / 2, H * 0.10);
+      ctx.restore();
+
+      /* === Glassmorphism card behind text — dynamic height === */
+      if (ayahText) {
+        /* 1. Measure text first to know how tall the card must be */
+        ctx.save();
+        ctx.direction = 'rtl';
+        ctx.textAlign  = 'center';
+
+        /* Adaptive font: shrink for very long ayahs */
+        let fontSize = Math.min(W * 0.065, 52);
+        let lines;
+        const cardW = W * 0.88;
+        const maxCardH = H * 0.70;   // never taller than 70% of canvas
+        const minCardH = H * 0.22;
+
+        /* Shrink font until text fits within maxCardH */
+        for (let attempt = 0; attempt < 6; attempt++) {
+          ctx.font = `${fontSize}px "Amiri Quran", Amiri, serif`;
+          lines = wrapText(ctx, ayahText, cardW * 0.90);
+          const needed = lines.length * fontSize * 1.72 + fontSize * 1.2;
+          if (needed <= maxCardH || fontSize <= 22) break;
+          fontSize -= 5;
+        }
+
+        const lineH    = fontSize * 1.72;
+        const textH    = lines.length * lineH + fontSize * 0.6;
+        const cardH    = Math.max(minCardH, Math.min(textH + fontSize * 2.4, maxCardH));
+        const cardX    = (W - cardW) / 2;
+        /* Vertically centre the card between header and watermark */
+        const cardY    = H * 0.17;
+
+        ctx.restore();
+
+        /* 2. Draw the card */
+        ctx.save();
+        ctx.shadowColor  = '#c8a96e';
+        ctx.shadowBlur   = 36 + Math.sin(t * 0.8) * 10;
+        ctx.fillStyle    = 'rgba(10,46,26,0.78)';
+        roundRect(ctx, cardX, cardY, cardW, cardH, 20);
+        ctx.fill();
+        ctx.shadowBlur  = 0;
+        ctx.strokeStyle = `rgba(200,169,110,${0.45 + Math.sin(t * 1.2) * 0.12})`;
+        ctx.lineWidth   = 1.5;
+        ctx.stroke();
+        ctx.restore();
+
+        /* 3. Draw text */
+        ctx.save();
+        ctx.direction  = 'rtl';
+        ctx.textAlign  = 'center';
+        ctx.font       = `${fontSize}px "Amiri Quran", Amiri, serif`;
+        ctx.fillStyle  = '#f5e6c8';
+        ctx.shadowColor = '#000';
+        ctx.shadowBlur  = 10;
+
+        const startY = cardY + (cardH - lines.length * lineH) / 2 + fontSize;
+        lines.forEach((line, i) => ctx.fillText(line, W / 2, startY + i * lineH));
+        ctx.restore();
+      }
+
+      /* === Bismillah watermark === */
+      ctx.save();
+      ctx.direction = 'rtl';
+      ctx.textAlign  = 'center';
+      ctx.font = `${W * 0.025}px "Amiri Quran", Amiri, serif`;
+      ctx.fillStyle   = '#c8a96e';
+      ctx.globalAlpha = 0.5;
+      ctx.fillText('بِسۡمِ ٱللَّهِ ٱلرَّحۡمَٰنِ ٱلرَّحِيمِ', W / 2, H * 0.93);
+      ctx.restore();
+
+      /* === Pulse dot === */
+      if (playing) {
+        const pr = 6 + Math.sin(t * 4) * 3;
+        ctx.beginPath();
+        ctx.arc(W - 30, H - 30, pr, 0, Math.PI * 2);
+        ctx.fillStyle = '#ef4444';
+        ctx.fill();
+      }
+
+      frameRef.current = requestAnimationFrame(drawFrame);
+    }
+
+    frameRef.current = requestAnimationFrame(drawFrame);
+    return () => cancelAnimationFrame(frameRef.current);
+  }, [W, H, ayahText, surahName, ayahNum, playing]);
+
+  return (
+    <div className="canvas-wrapper" style={{ aspectRatio: `${W}/${H}` }}>
+      <canvas ref={canvasRef} />
+    </div>
+  );
+}
+
+/* Star drawing helper */
+function drawStar(ctx, cx, cy, spikes, outerR, innerR) {
+  let rot = (Math.PI / 2) * 3;
+  const step = Math.PI / spikes;
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - outerR);
+  for (let i = 0; i < spikes; i++) {
+    ctx.lineTo(cx + Math.cos(rot) * outerR, cy + Math.sin(rot) * outerR);
+    rot += step;
+    ctx.lineTo(cx + Math.cos(rot) * innerR, cy + Math.sin(rot) * innerR);
+    rot += step;
+  }
+  ctx.closePath();
+  ctx.stroke();
+}
+
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+}
+
+/* ═══════════════════════════════════════════════════════
+   RECORDING ENGINE — Sequential ayah-by-ayah
+═══════════════════════════════════════════════════════ */
+async function generateVideoSequential({
+  canvasEl,
+  ayahsList,          // [{audio, numberInSurah, …}]
+  onAyahChange,       // (idx) → void   — called when next ayah starts
+  onProgress,         // (0-100) → void
+  onDone,             // (url, blob) → void
+  onError,            // (msg) → void
+}) {
+  try {
+    const stream = canvasEl.captureStream(30);
+
+    /* Single audio element — connected ONCE to AudioContext */
+    const audioEl  = new Audio();
+    audioEl.crossOrigin = 'anonymous';
+
+    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const srcNode  = audioCtx.createMediaElementSource(audioEl);
+    const dest     = audioCtx.createMediaStreamDestination();
+    srcNode.connect(dest);
+    srcNode.connect(audioCtx.destination);
+    dest.stream.getAudioTracks().forEach(t => stream.addTrack(t));
+
+    const mimeType = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm']
+      .find(t => MediaRecorder.isTypeSupported(t)) || 'video/webm';
+
+    const chunks = [];
+    const rec    = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 5_000_000 });
+    rec.ondataavailable = e => { if (e.data.size > 0) chunks.push(e.data); };
+    rec.onstop = () => {
+      audioCtx.close();
+      const blob = new Blob(chunks, { type: mimeType });
+      onDone(URL.createObjectURL(blob), blob);
+    };
+
+    rec.start(200);
+
+    /* ── Play each ayah in order ── */
+    for (let i = 0; i < ayahsList.length; i++) {
+      onAyahChange(i);
+
+      const url = ayahsList[i].audio;
+      if (!url) continue;
+
+      audioEl.src = url;
+      audioEl.load();
+
+      await new Promise(resolve => {
+        const done = () => {
+          audioEl.onended      = null;
+          audioEl.onerror      = null;
+          audioEl.ontimeupdate = null;
+          resolve();
+        };
+        audioEl.onended = done;
+        audioEl.onerror = done;         // skip broken file, continue
+        audioEl.ontimeupdate = () => {
+          if (audioEl.duration) {
+            const overall = (i + audioEl.currentTime / audioEl.duration) / ayahsList.length;
+            onProgress(Math.min(overall * 100, 99));
+          }
+        };
+        audioEl.play().catch(done);
+      });
+    }
+
+    /* Small tail so last frame is captured */
+    await new Promise(r => setTimeout(r, 400));
+    rec.stop();
+
+  } catch (err) {
+    onError(err.message);
+  }
+}
+
+/* ═══════════════════════════════════════════════════════
+   MAIN APP
+═══════════════════════════════════════════════════════ */
+function App() {
+  /* ── API state ── */
+  const [reciters,   setReciters]   = useState([]);
+  const [surahs,     setSurahs]     = useState([]);
+  const [ayahs,      setAyahs]      = useState([]);
+
+  /* ── Selections ── */
+  const [reciter,    setReciter]    = useState('');
+  const [surahNum,   setSurahNum]   = useState('');
+  const [ayahFrom,   setAyahFrom]   = useState('');
+  const [ayahTo,     setAyahTo]     = useState('');
+
+  /* ── Settings ── */
+  const [ratio,      setRatio]      = useState('16:9');
+  const [bgKeyword,  setBgKeyword]  = useState('nature');
+  const [fontSize,   setFontSize]   = useState(52);
+
+  /* ── UI state ── */
+  const [tab,        setTab]        = useState('create');  // create | gallery
+  const [loading,    setLoading]    = useState({});
+  const [progress,   setProgress]   = useState(0);
+  const [progLabel,  setProgLabel]  = useState('');
+  const [generating, setGenerating] = useState(false);
+  const [playing,    setPlaying]    = useState(false);
+  const [toasts,     setToasts]     = useState([]);
+
+  /* ── Display data ── */
+  const [previewText, setPreviewText] = useState('');
+  const [previewSurah, setPreviewSurah] = useState('');
+  const [previewAyah,  setPreviewAyah]  = useState('');
+
+  /* ── Gallery ── */
+  const [videos, setVideos] = useLocalStorage('qvg_videos', []);
+
+  /* ── Refs ── */
+  const canvasRef = useRef(null);
+  const audioRef  = useRef(null);
+  const hiddenCanvasRef = useRef(null);
+
+  /* ═══ Toast helper ═══ */
+  function toast(msg, type = 'info') {
+    const id = Date.now();
+    setToasts(t => [...t, { id, msg, type }]);
+    setTimeout(() => setToasts(t => t.filter(x => x.id !== id)), 4000);
+  }
+
+  /* ═══ Load reciters ═══ */
+  useEffect(() => {
+    setLoading(l => ({ ...l, reciters: true }));
+    fetch(`${QURAN_BASE}/edition?format=audio&language=ar&type=versebyverse`)
+      .then(r => r.json())
+      .then(d => {
+        if (d.code === 200) setReciters(d.data);
+        else throw new Error('فشل تحميل القرّاء');
+      })
+      .catch(e => toast(e.message, 'error'))
+      .finally(() => setLoading(l => ({ ...l, reciters: false })));
+  }, []);
+
+  /* ═══ Load surahs ═══ */
+  useEffect(() => {
+    setSurahs([]);
+    setLoading(l => ({ ...l, surahs: true }));
+    fetch(`${QURAN_BASE}/surah`)
+      .then(r => r.json())
+      .then(d => {
+        if (d.code === 200) setSurahs(d.data);
+        else throw new Error('فشل تحميل السور');
+      })
+      .catch(e => toast(e.message, 'error'))
+      .finally(() => setLoading(l => ({ ...l, surahs: false })));
+  }, []);
+
+  /* ═══ Load ayahs when surah + reciter selected ═══ */
+  useEffect(() => {
+    if (!surahNum || !reciter) return;
+    setAyahs([]);
+    setAyahFrom('');
+    setAyahTo('');
+    setPreviewText('');
+    setLoading(l => ({ ...l, ayahs: true }));
+
+    fetch(`${QURAN_BASE}/surah/${surahNum}/${reciter}`)
+      .then(r => r.json())
+      .then(d => {
+        if (d.code === 200) {
+          setAyahs(d.data.ayahs);
+          // also fetch Arabic text
+          return fetch(`${QURAN_BASE}/surah/${surahNum}/quran-uthmani`);
+        }
+        throw new Error('فشل تحميل الآيات');
+      })
+      .then(r => r && r.json())
+      .then(d => {
+        if (d && d.code === 200 && ayahs.length === 0) {
+          // store text alongside ayahs
+          setAyahs(prev => prev.map((a, i) => ({
+            ...a,
+            text: d.data.ayahs[i]?.text || a.text
+          })));
+        }
+      })
+      .catch(e => toast(e.message, 'error'))
+      .finally(() => setLoading(l => ({ ...l, ayahs: false })));
+  }, [surahNum, reciter]);
+
+  /* Fetch text separately */
+  const [ayahTexts, setAyahTexts] = useState([]);
+  useEffect(() => {
+    if (!surahNum) return;
+    fetch(`${QURAN_BASE}/surah/${surahNum}/quran-uthmani`)
+      .then(r => r.json())
+      .then(d => { if (d.code === 200) setAyahTexts(d.data.ayahs); })
+      .catch(() => {});
+  }, [surahNum]);
+
+  /* ═══ Update preview when ayah selected ═══ */
+  useEffect(() => {
+    if (!ayahFrom || ayahTexts.length === 0) return;
+    const idx   = parseInt(ayahFrom) - 1;
+    const found = ayahTexts[idx];
+    if (found) {
+      setPreviewText(found.text);
+      setPreviewAyah(ayahFrom);
+      const s = surahs.find(x => x.number == surahNum);
+      if (s) setPreviewSurah(s.name);
+    }
+  }, [ayahFrom, ayahTexts, surahNum]);
+
+  /* ═══ Current surah info ═══ */
+  const currentSurah = useMemo(() => surahs.find(s => s.number == surahNum), [surahs, surahNum]);
+
+  /* ═══ GENERATE ═══ */
+  async function handleGenerate() {
+    if (!reciter || !surahNum || !ayahFrom || !ayahTo) {
+      toast('يرجى اختيار القارئ والسورة والآيات أولاً', 'error');
+      return;
+    }
+
+    const fromIdx = parseInt(ayahFrom) - 1;
+    const toIdx   = parseInt(ayahTo)   - 1;
+    if (fromIdx > toIdx) { toast('آية البداية أكبر من آية النهاية', 'error'); return; }
+
+    setGenerating(true);
+    setProgress(0);
+
+    try {
+      /* ── Step 1: slice selected ayahs ── */
+      setProgLabel('جارٍ تجميع الآيات…');
+      const selectedAyahs = ayahs.slice(fromIdx, toIdx + 1);
+      if (!selectedAyahs.length) throw new Error('لا توجد بيانات للآيات المختارة');
+
+      /* ── Step 2: fetch Pexels background ── */
+      setProgLabel('جارٍ جلب الخلفية…');
+      setProgress(8);
+
+      let bgVideoUrl = null;
+      if (PEXELS_KEY !== 'YOUR_PEXELS_API_KEY') {
+        try {
+          const pRes  = await fetch(
+            `${PEXELS_BASE}/search?query=${encodeURIComponent(bgKeyword)}&per_page=10&orientation=${ratio === '9:16' ? 'portrait' : 'landscape'}`,
+            { headers: { Authorization: PEXELS_KEY } }
+          );
+          const pData = await pRes.json();
+          const vids  = pData.videos || [];
+          if (vids.length) {
+            const pick = vids[Math.floor(Math.random() * vids.length)];
+            const file = pick.video_files.find(f => f.quality === 'hd') || pick.video_files[0];
+            bgVideoUrl = file?.link || null;
+          }
+        } catch { /* continue without background */ }
+      }
+
+      /* ── Step 3: build hidden high-res canvas ── */
+      setProgLabel('جارٍ إعداد اللوحة…');
+      setProgress(15);
+
+      const [RW, RH] = ratio === '9:16' ? [1080, 1920] : ratio === '1:1' ? [1080, 1080] : [1920, 1080];
+      const hCanvas  = document.createElement('canvas');
+      hCanvas.width  = RW;
+      hCanvas.height = RH;
+      const hCtx     = hCanvas.getContext('2d');
+
+      /* ── Step 4: load Pexels bg video ── */
+      let bgVid = null;
+      if (bgVideoUrl) {
+        bgVid = document.createElement('video');
+        bgVid.src         = bgVideoUrl;
+        bgVid.crossOrigin = 'anonymous';
+        bgVid.loop        = true;
+        bgVid.muted       = true;
+        await new Promise(res => {
+          bgVid.oncanplay = res;
+          bgVid.onerror   = () => { bgVid = null; res(); };
+          bgVid.load();
+        });
+        if (bgVid) bgVid.play().catch(() => {});
+      }
+
+      setProgress(20);
+      setProgLabel('جارٍ التسجيل…');
+
+      /* ── Step 5: shared "current ayah" ref for draw loop ── */
+      const curAyahRef    = { idx: 0 };   // index inside selectedAyahs
+      const overallProgRef = { pct: 0 };  // 0-100 for progress bar
+
+      /* ── Step 6: canvas draw loop ── */
+      let rafId = null;
+      let running = true;
+
+      function drawFrame(ts) {
+        if (!running) return;
+        const t = ts / 1000;
+
+        hCtx.clearRect(0, 0, RW, RH);
+
+        /* Background */
+        if (bgVid && bgVid.readyState >= 2) {
+          hCtx.drawImage(bgVid, 0, 0, RW, RH);
+          hCtx.fillStyle = 'rgba(6,24,16,0.72)';
+          hCtx.fillRect(0, 0, RW, RH);
+        } else {
+          const g = hCtx.createLinearGradient(0, 0, RW, RH);
+          const s = (Math.sin(t * 0.3) + 1) / 2;
+          g.addColorStop(0,   `hsl(${140+s*20},60%,${8+s*4}%)`);
+          g.addColorStop(0.5, `hsl(${160+s*15},55%,${12+s*5}%)`);
+          g.addColorStop(1,   `hsl(${130+s*25},65%,${6+s*3}%)`);
+          hCtx.fillStyle = g;
+          hCtx.fillRect(0, 0, RW, RH);
+        }
+
+        /* Pattern */
+        hCtx.save();
+        hCtx.globalAlpha = 0.06;
+        hCtx.strokeStyle = '#c8a96e';
+        hCtx.lineWidth   = 1.5;
+        const st = RW * 0.15;
+        for (let x = 0; x < RW+st; x += st)
+          for (let y = 0; y < RH+st; y += st)
+            drawStar(hCtx, x, y, 6, st*0.45, st*0.2);
+        hCtx.restore();
+
+        /* Border */
+        const bw = RW*0.02, bh = RH*0.02;
+        hCtx.save();
+        hCtx.strokeStyle = '#c8a96e';
+        hCtx.lineWidth   = 4;
+        hCtx.globalAlpha = 0.55;
+        hCtx.strokeRect(bw, bh, RW-bw*2, RH-bh*2);
+        hCtx.restore();
+
+        /* Ayah info — driven by curAyahRef */
+        const ai       = curAyahRef.idx;
+        const curText  = ayahTexts[fromIdx + ai]?.text || '';
+        const curAyahN = fromIdx + ai + 1;
+
+        /* Surah header */
+        hCtx.save();
+        hCtx.direction  = 'rtl';
+        hCtx.textAlign  = 'center';
+        hCtx.font       = `bold ${RW*0.038}px Cairo, sans-serif`;
+        hCtx.fillStyle  = '#c8a96e';
+        hCtx.shadowColor = '#000'; hCtx.shadowBlur = 10;
+        hCtx.fillText(`سورة ${currentSurah?.name || ''}  •  الآية ${curAyahN}`, RW/2, RH*0.10);
+        hCtx.restore();
+        hCtx.restore();
+
+        /* Glass card — dynamic height based on text */
+        const cW      = RW * 0.88;
+        const cX      = (RW - cW) / 2;
+        const cY      = RH * 0.17;
+        const maxCH   = RH * 0.70;
+        const minCH   = RH * 0.22;
+
+        /* Measure adaptive font */
+        hCtx.save();
+        hCtx.direction = 'rtl';
+        hCtx.textAlign = 'center';
+        let fs = Math.min(RW * 0.058, fontSize);
+        let lines = [];
+        if (curText) {
+          for (let attempt = 0; attempt < 6; attempt++) {
+            hCtx.font = `${fs}px "Amiri Quran", Amiri, serif`;
+            lines = wrapText(hCtx, curText, cW * 0.90);
+            const needed = lines.length * fs * 1.72 + fs * 1.2;
+            if (needed <= maxCH || fs <= 22) break;
+            fs -= 6;
+          }
+        }
+        hCtx.restore();
+
+        const lh   = fs * 1.72;
+        const textH = lines.length * lh + fs * 0.6;
+        const cH   = Math.max(minCH, Math.min(textH + fs * 2.4, maxCH));
+
+        hCtx.save();
+        hCtx.shadowColor = '#c8a96e';
+        hCtx.shadowBlur  = 50 + Math.sin(t*0.8)*12;
+        hCtx.fillStyle   = 'rgba(10,46,26,0.78)';
+        roundRect(hCtx, cX, cY, cW, cH, 28);
+        hCtx.fill();
+        hCtx.shadowBlur  = 0;
+        hCtx.strokeStyle = `rgba(200,169,110,${0.4+Math.sin(t*1.2)*0.12})`;
+        hCtx.lineWidth   = 2;
+        hCtx.stroke();
+        hCtx.restore();
+
+        /* Ayah text */
+        if (curText && lines.length) {
+          hCtx.save();
+          hCtx.direction  = 'rtl';
+          hCtx.textAlign  = 'center';
+          hCtx.font       = `${fs}px "Amiri Quran", Amiri, serif`;
+          hCtx.fillStyle  = '#f5e6c8';
+          hCtx.shadowColor = '#000'; hCtx.shadowBlur = 14;
+          const sy = cY + (cH - lines.length * lh) / 2 + fs;
+          lines.forEach((ln, i) => hCtx.fillText(ln, RW/2, sy + i*lh));
+          hCtx.restore();
+        }
+
+        /* Ayah counter dots (max 12 shown) */
+        hCtx.save();
+        const total = selectedAyahs.length;
+        const shown = Math.min(total, 12);
+        const dotR  = RW * 0.008, gap = dotR * 3;
+        const dotsW = shown * gap;
+        let dx = (RW - dotsW) / 2 + dotR;
+        for (let d = 0; d < shown; d++) {
+          const realIdx = Math.round(d * (total - 1) / Math.max(shown - 1, 1));
+          hCtx.beginPath();
+          hCtx.arc(dx, RH*0.90, dotR, 0, Math.PI*2);
+          hCtx.fillStyle = realIdx === ai ? '#c8a96e' : 'rgba(200,169,110,0.25)';
+          hCtx.fill();
+          dx += gap;
+        }
+        hCtx.restore();
+
+        /* Bismillah watermark */
+        hCtx.save();
+        hCtx.direction  = 'rtl';
+        hCtx.textAlign  = 'center';
+        hCtx.font       = `${RW*0.022}px "Amiri Quran", Amiri, serif`;
+        hCtx.fillStyle  = '#c8a96e';
+        hCtx.globalAlpha = 0.45;
+        hCtx.fillText('بِسۡمِ ٱللَّهِ ٱلرَّحۡمَٰنِ ٱلرَّحِيمِ', RW/2, RH*0.93);
+        hCtx.restore();
+
+        /* Progress bar — driven by overallProgRef */
+        hCtx.save();
+        hCtx.fillStyle   = '#c8a96e';
+        hCtx.globalAlpha = 0.65;
+        hCtx.fillRect(bw, RH-bh-6, (RW-bw*2) * (overallProgRef.pct/100), 4);
+        hCtx.restore();
+
+        rafId = requestAnimationFrame(drawFrame);
+      }
+
+      rafId = requestAnimationFrame(drawFrame);
+
+      /* ── Step 7: record with sequential ayah player ── */
+      await new Promise((resolve, reject) => {
+        generateVideoSequential({
+          canvasEl:    hCanvas,
+          ayahsList:   selectedAyahs,
+          onAyahChange: (i) => {
+            curAyahRef.idx = i;
+            setProgLabel(`الآية ${fromIdx + i + 1} من ${fromIdx + selectedAyahs.length} (${i+1}/${selectedAyahs.length})`);
+          },
+          onProgress: (p) => {
+            overallProgRef.pct = p;
+            setProgress(20 + p * 0.78);
+          },
+          onDone: (url, blob) => {
+            running = false;
+            cancelAnimationFrame(rafId);
+            if (bgVid) bgVid.pause();
+
+            const surahName = currentSurah?.name || `سورة ${surahNum}`;
+            const vidName   = `quran_${surahNum}_${ayahFrom}_${ayahTo}_${Date.now()}.webm`;
+            setVideos(prev => [{
+              id:        Date.now(),
+              url, name: vidName, surahName,
+              ayahFrom, ayahTo, ratio,
+              date: new Date().toLocaleDateString('ar-EG'),
+              size: (blob.size / 1024 / 1024).toFixed(1) + ' MB',
+            }, ...prev]);
+            setProgress(100);
+            setProgLabel(`اكتمل ✅ (${selectedAyahs.length} آيات)`);
+            toast(`تم حفظ الفيديو: ${surahName} آية ${ayahFrom}–${ayahTo}`, 'success');
+            setTimeout(() => { setGenerating(false); setProgress(0); setTab('gallery'); }, 1500);
+            resolve();
+          },
+          onError: (msg) => {
+            running = false;
+            cancelAnimationFrame(rafId);
+            if (bgVid) bgVid.pause();
+            reject(new Error(msg));
+          },
+        });
+      });
+
+    } catch (err) {
+      toast('خطأ: ' + err.message, 'error');
+      setGenerating(false);
+      setProgress(0);
+    }
+  }
+
+  /* ═══ Play preview audio — all selected ayahs sequentially ═══ */
+  const previewAbortRef = useRef(false);
+
+  async function togglePreview() {
+    if (!ayahFrom || !ayahs.length) return;
+
+    /* Stop if already playing */
+    if (playing) {
+      previewAbortRef.current = true;
+      if (audioRef.current) { audioRef.current.pause(); audioRef.current.src = ''; }
+      setPlaying(false);
+      return;
+    }
+
+    const fromIdx = parseInt(ayahFrom) - 1;
+    const toIdx   = parseInt(ayahTo || ayahFrom) - 1;
+    const selected = ayahs.slice(fromIdx, toIdx + 1);
+    if (!selected.length || !selected[0]?.audio) {
+      toast('لا يوجد صوت للآيات المختارة', 'error');
+      return;
+    }
+
+    previewAbortRef.current = false;
+    setPlaying(true);
+
+    /* Play each ayah one after another */
+    for (let i = 0; i < selected.length; i++) {
+      if (previewAbortRef.current) break;
+
+      const url = selected[i]?.audio;
+      if (!url) continue;
+
+      /* Update preview canvas text */
+      const txtObj = ayahTexts[fromIdx + i];
+      if (txtObj) {
+        setPreviewText(txtObj.text);
+        setPreviewAyah(String(fromIdx + i + 1));
+      }
+
+      audioRef.current.src = url;
+      await new Promise(resolve => {
+        const done = () => {
+          audioRef.current.onended = null;
+          audioRef.current.onerror = null;
+          resolve();
+        };
+        audioRef.current.onended = done;
+        audioRef.current.onerror = done;
+        audioRef.current.play().catch(done);
+      });
+
+      if (previewAbortRef.current) break;
+    }
+
+    setPlaying(false);
+
+    /* Restore preview to first selected ayah text */
+    if (ayahTexts[fromIdx]) {
+      setPreviewText(ayahTexts[fromIdx].text);
+      setPreviewAyah(ayahFrom);
+    }
+  }
+
+  /* ═══ Delete video ═══ */
+  function deleteVideo(id) {
+    setVideos(prev => prev.filter(v => v.id !== id));
+    toast('تم حذف الفيديو', 'info');
+  }
+
+  /* ═══ RENDER ═══ */
+  return (
+    <div className="min-h-screen flex flex-col font-ui" style={{ background: '#061810' }}>
+      <audio ref={audioRef} />
+
+      {/* ─── Pattern top bar ─── */}
+      <div className="pattern-top" />
+
+      {/* ─── Header ─── */}
+      <header className="flex items-center justify-between px-6 py-4 bg-islam border-b border-gold/20 sticky top-0 z-40 backdrop-blur-sm">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-gold to-gold-dark flex items-center justify-center shadow-lg">
+            <i className="fa-solid fa-star-and-crescent text-islam text-lg" />
+          </div>
+          <div>
+            <h1 className="text-base font-black text-gold leading-none">مولّد فيديو القرآن</h1>
+            <p className="text-[10px] text-gold/50 mt-0.5">Quran Video Generator Pro</p>
+          </div>
+        </div>
+
+        {/* Tab switcher */}
+        <div className="flex bg-islam-mid rounded-xl p-1 border border-gold/15">
+          {[['create','إنشاء فيديو','fa-wand-magic-sparkles'],['gallery','مقاطعي','fa-film']].map(([t, label, icon]) => (
+            <button key={t} onClick={() => setTab(t)}
+              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold transition-all
+                ${tab === t ? 'bg-gold text-islam shadow-md' : 'text-gold/60 hover:text-gold'}`}>
+              <i className={`fa-solid ${icon} text-xs`} />
+              {label}
+              {t === 'gallery' && videos.length > 0 && (
+                <span className={`text-[10px] rounded-full px-1.5 py-0.5 font-bold
+                  ${tab === t ? 'bg-islam text-gold' : 'bg-gold/20 text-gold'}`}>{videos.length}</span>
+              )}
+            </button>
+          ))}
+        </div>
+      </header>
+
+      {/* ─── Main ─── */}
+      <main className="flex-1 flex gap-0">
+
+        {/* ══════════ CREATE TAB ══════════ */}
+        {tab === 'create' && (
+          <div className="w-full flex flex-col lg:flex-row">
+
+            {/* ── Sidebar ── */}
+            <aside className="w-full lg:w-80 xl:w-96 bg-islam border-b lg:border-b-0 lg:border-l border-gold/15 flex-shrink-0 overflow-y-auto"
+              style={{ maxHeight: 'calc(100vh - 68px)' }}>
+              <div className="p-5 space-y-5">
+
+                {/* Section: Reciter */}
+                <div className="bg-islam-mid rounded-2xl p-4 border border-gold/15">
+                  <h3 className="text-sm font-bold text-gold mb-3 flex items-center gap-2">
+                    <i className="fa-solid fa-microphone" /> اختيار القارئ
+                  </h3>
+                  <FieldLabel>القارئ / الرواية</FieldLabel>
+                  <div className="relative">
+                    {loading.reciters && <div className="absolute left-3 top-1/2 -translate-y-1/2"><Spinner size={14} /></div>}
+                    <SelectInput value={reciter} onChange={setReciter} disabled={loading.reciters} placeholder="-- اختر القارئ --">
+                      {reciters.map(r => (
+                        <option key={r.identifier} value={r.identifier}>
+                          {r.englishName} ({r.name})
+                        </option>
+                      ))}
+                    </SelectInput>
+                  </div>
+                </div>
+
+                {/* Section: Surah & Ayahs */}
+                <div className="bg-islam-mid rounded-2xl p-4 border border-gold/15">
+                  <h3 className="text-sm font-bold text-gold mb-3 flex items-center gap-2">
+                    <i className="fa-solid fa-book-quran" /> السورة والآيات
+                  </h3>
+
+                  <div className="space-y-3">
+                    <div>
+                      <FieldLabel>السورة</FieldLabel>
+                      <div className="relative">
+                        {loading.surahs && <div className="absolute left-3 top-1/2 -translate-y-1/2"><Spinner size={14} /></div>}
+                        <SelectInput value={surahNum} onChange={setSurahNum} disabled={loading.surahs || !reciter} placeholder="-- اختر السورة --">
+                          {surahs.map(s => (
+                            <option key={s.number} value={s.number}>
+                              {s.number}. {s.name} ({s.englishName})
+                            </option>
+                          ))}
+                        </SelectInput>
+                      </div>
+                    </div>
+
+                    {currentSurah && (
+                      <div className="flex gap-3 text-xs text-gold/60 bg-islam rounded-lg px-3 py-2">
+                        <span><i className="fa-solid fa-layer-group ml-1" />{currentSurah.numberOfAyahs} آية</span>
+                        <span><i className="fa-solid fa-map-location ml-1" />{currentSurah.revelationType === 'Meccan' ? 'مكية' : 'مدنية'}</span>
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <FieldLabel>من الآية</FieldLabel>
+                        <div className="relative">
+                          {loading.ayahs && <div className="absolute left-3 top-1/2 -translate-y-1/2"><Spinner size={14} /></div>}
+                          <SelectInput value={ayahFrom} onChange={setAyahFrom} disabled={loading.ayahs || !surahNum || !reciter} placeholder="من">
+                            {ayahs.map((a, i) => (
+                              <option key={i} value={a.numberInSurah}>{a.numberInSurah}</option>
+                            ))}
+                          </SelectInput>
+                        </div>
+                      </div>
+                      <div>
+                        <FieldLabel>إلى الآية</FieldLabel>
+                        <SelectInput value={ayahTo} onChange={setAyahTo} disabled={!ayahFrom} placeholder="إلى">
+                          {ayahs.filter(a => a.numberInSurah >= parseInt(ayahFrom || 0)).map((a, i) => (
+                            <option key={i} value={a.numberInSurah}>{a.numberInSurah}</option>
+                          ))}
+                        </SelectInput>
+                      </div>
+                    </div>
+
+                    {/* Preview audio */}
+                    {ayahFrom && ayahs.length > 0 && (
+                      <button onClick={togglePreview}
+                        className={`w-full flex items-center justify-center gap-2 py-2.5 rounded-xl border text-sm font-semibold transition-all
+                          ${playing
+                            ? 'bg-red-900/30 border-red-500/40 text-red-400 hover:bg-red-900/50'
+                            : 'bg-gold/10 border-gold/30 text-gold hover:bg-gold/20'}`}>
+                        <i className={`fa-solid ${playing ? 'fa-stop' : 'fa-play'}`} />
+                        {playing
+                          ? 'إيقاف الاستماع'
+                          : ayahTo && ayahTo !== ayahFrom
+                            ? `استماع (${parseInt(ayahTo) - parseInt(ayahFrom) + 1} آيات)`
+                            : 'استماع للآية'
+                        }
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Section: Video Settings */}
+                <div className="bg-islam-mid rounded-2xl p-4 border border-gold/15">
+                  <h3 className="text-sm font-bold text-gold mb-3 flex items-center gap-2">
+                    <i className="fa-solid fa-sliders" /> إعدادات الفيديو
+                  </h3>
+                  <div className="space-y-3">
+
+                    <div>
+                      <FieldLabel>نسبة العرض إلى الارتفاع</FieldLabel>
+                      <div className="grid grid-cols-3 gap-2">
+                        {[['16:9','شاشة','fa-rectangle-wide'],['9:16','قصير','fa-mobile-screen'],['1:1','مربع','fa-square']].map(([v, lbl, ic]) => (
+                          <button key={v} onClick={() => setRatio(v)}
+                            className={`flex flex-col items-center gap-1 py-2.5 rounded-xl border text-xs font-semibold transition-all
+                              ${ratio === v ? 'bg-gold/20 border-gold text-gold' : 'border-gold/20 text-gold/50 hover:border-gold/40 hover:text-gold/70'}`}>
+                            <i className={`fa-solid ${ic} text-sm`} />
+                            <span>{v}</span>
+                            <span className="text-[10px] opacity-70">{lbl}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <FieldLabel>كلمة بحث خلفية Pexels</FieldLabel>
+                      <div className="flex gap-2">
+                        <input value={bgKeyword} onChange={e => setBgKeyword(e.target.value)}
+                          placeholder="nature, mosque, water…"
+                          className="flex-1 bg-islam border border-gold/20 text-sm text-amber-100 rounded-lg px-3 py-2.5 focus:outline-none focus:border-gold/60 placeholder-gold/25" />
+                      </div>
+                      <div className="flex flex-wrap gap-1.5 mt-2">
+                        {['nature','mosque','water','sky','desert','forest'].map(k => (
+                          <button key={k} onClick={() => setBgKeyword(k)}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-all
+                              ${bgKeyword === k ? 'bg-gold/25 border-gold/60 text-gold' : 'border-gold/15 text-gold/40 hover:text-gold/70'}`}>
+                            {k}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <FieldLabel>حجم خط القرآن: {fontSize}px</FieldLabel>
+                      <input type="range" min="32" max="80" value={fontSize} onChange={e => setFontSize(+e.target.value)}
+                        className="w-full" />
+                    </div>
+
+                  </div>
+                </div>
+
+                {/* Generate button */}
+                <div>
+                  {generating && <ProgressBar pct={progress} label={progLabel} />}
+                  <button onClick={handleGenerate} disabled={generating}
+                    className="btn-generate w-full mt-3 flex items-center justify-center gap-3 py-4 rounded-2xl bg-gradient-to-l from-gold-dark to-gold text-islam font-black text-base shadow-2xl hover:opacity-90 transition-all disabled:opacity-60 disabled:cursor-not-allowed">
+                    {generating
+                      ? <><Spinner size={20} color="#0a2e1a" /> <span>{progLabel || 'جارٍ الإنشاء…'}</span></>
+                      : <><i className="fa-solid fa-wand-magic-sparkles" /> إنشاء الفيديو</>
+                    }
+                  </button>
+                  {PEXELS_KEY === 'YOUR_PEXELS_API_KEY' && (
+                    <p className="text-[10px] text-amber-500/60 text-center mt-2">
+                      <i className="fa-solid fa-triangle-exclamation ml-1" />
+                      ضع مفتاح Pexels في الكود للحصول على خلفيات فيديو
+                    </p>
+                  )}
+                </div>
+
+              </div>
+            </aside>
+
+            {/* ── Canvas Preview Area ── */}
+            <div className="flex-1 p-4 lg:p-6 flex flex-col items-center justify-start gap-4"
+              style={{ minHeight: 'calc(100vh - 68px)', overflowY: 'auto' }}>
+
+              <div className="w-full max-w-4xl">
+                {/* Label */}
+                <div className="flex items-center justify-between mb-3">
+                  <div className="flex items-center gap-2 text-sm text-gold/70">
+                    <i className="fa-solid fa-eye" />
+                    <span>معاينة مباشرة</span>
+                    <span className="text-[11px] bg-gold/10 border border-gold/20 rounded px-2 py-0.5 text-gold">{ratio}</span>
+                  </div>
+                  {playing && (
+                    <div className="flex items-center gap-1.5 text-[11px] text-red-400">
+                      <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
+                      جارٍ الاستماع
+                    </div>
+                  )}
+                </div>
+
+                <CanvasPreview
+                  ratio={ratio}
+                  ayahText={previewText}
+                  surahName={previewSurah}
+                  ayahNum={previewAyah}
+                  playing={playing}
+                />
+
+                {/* Info cards */}
+                {previewText && (
+                  <div className="mt-4 grid grid-cols-3 gap-3">
+                    {[
+                      ['fa-book-quran','السورة',  previewSurah || '—'],
+                      ['fa-list-ol',   'الآية',   previewAyah  || '—'],
+                      ['fa-ruler-combined','النسبة', ratio],
+                    ].map(([ic, lbl, val]) => (
+                      <div key={lbl} className="bg-islam-mid rounded-xl p-3 border border-gold/10 text-center">
+                        <i className={`fa-solid ${ic} text-gold text-sm mb-1`} />
+                        <p className="text-[10px] text-gold/50">{lbl}</p>
+                        <p className="text-xs font-bold text-amber-100 mt-0.5">{val}</p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {!previewText && (
+                  <div className="mt-6 text-center text-gold/30">
+                    <i className="fa-solid fa-book-quran text-5xl mb-3 block" />
+                    <p className="text-sm">اختر قارئاً وسورةً وآيةً لرؤية المعاينة</p>
+                  </div>
+                )}
+              </div>
+            </div>
+
+          </div>
+        )}
+
+        {/* ══════════ GALLERY TAB ══════════ */}
+        {tab === 'gallery' && (
+          <div className="flex-1 p-6">
+            <div className="max-w-5xl mx-auto">
+              <div className="flex items-center justify-between mb-6">
+                <div>
+                  <h2 className="text-xl font-black text-gold">مقاطعي</h2>
+                  <p className="text-sm text-gold/50 mt-0.5">{videos.length} فيديو محفوظ</p>
+                </div>
+                {videos.length > 0 && (
+                  <button onClick={() => { if (confirm('حذف جميع الفيديوهات؟')) setVideos([]); }}
+                    className="text-xs text-red-400/60 hover:text-red-400 border border-red-900/30 hover:border-red-500/40 px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5">
+                    <i className="fa-solid fa-trash-can" /> حذف الكل
+                  </button>
+                )}
+              </div>
+
+              {videos.length === 0 ? (
+                <div className="flex flex-col items-center justify-center py-20 text-center">
+                  <div className="w-20 h-20 rounded-2xl bg-islam-mid border border-gold/15 flex items-center justify-center mb-4">
+                    <i className="fa-solid fa-film text-3xl text-gold/30" />
+                  </div>
+                  <p className="text-gold/40 text-sm">لا توجد فيديوهات بعد</p>
+                  <button onClick={() => setTab('create')}
+                    className="mt-4 text-xs text-gold border border-gold/30 px-4 py-2 rounded-xl hover:bg-gold/10 transition-all flex items-center gap-2">
+                    <i className="fa-solid fa-plus" /> أنشئ فيديوك الأول
+                  </button>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-4">
+                  {videos.map(v => <VideoCard key={v.id} vid={v} onDelete={deleteVideo} />)}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+      </main>
+
+      {/* ─── Footer ─── */}
+      <footer className="pattern-top" />
+
+      {/* ─── Toasts ─── */}
+      <Toast toasts={toasts} />
+
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+</script>
+</body>
+</html>
